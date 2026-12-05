@@ -1072,6 +1072,8 @@ html {
 .code-editor .cm-editor {
   font-family: Consolas, "Courier New", monospace;
   height: 100%;
+  min-width: 0;
+  width: 100%;
 }
 
 .code-editor .cm-editor.cm-focused {
@@ -1104,11 +1106,15 @@ html {
   width: 48px;
 }
 
+.code-editor .cm-lineNumbers.cm-gutter {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .code-editor .cm-lineNumbers .cm-gutterElement {
   box-sizing: border-box;
   color: var(--gray);
-  min-width: 44px;
-  padding-right: 4px;
+  text-align: right;
 }
 
 .code-editor .cm-search-match {

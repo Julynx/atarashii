@@ -78,6 +78,61 @@ export function createTextEditor(errorModal) {
   const wrapCompartment = new Compartment();
 
   /**
+   * Canvas context used to estimate line widths for the content-width
+   * computation in no-wrap mode.
+   */
+  const lineWidthCanvas = document.createElement("canvas");
+  const lineWidthContext = lineWidthCanvas.getContext("2d");
+
+  /**
+   * Pins the horizontal scroll extent to a constant value while scrolling.
+   * Without this, CodeMirror only knows the width of lines it has measured,
+   * so the horizontal scrollbar grows and shifts while scrolling long
+   * documents. The widest line is estimated with canvas text measurement
+   * (same font stack, tabs expanded to two columns), plus a slack margin
+   * that absorbs estimation error; the extent only changes on document
+   * edits, never while scrolling.
+   * @returns {void}
+   */
+  function synchronizeContentWidth() {
+    const contentElement = view.contentDOM;
+    if (isLineWrapEnabled) {
+      contentElement.style.minWidth = "";
+      return;
+    }
+
+    lineWidthContext.font = `${editorFontSize}px ${EDITOR_FONT_FAMILY}`;
+    let maximumLineWidth = 0;
+    for (const line of view.state.doc.iterLines()) {
+      const expandedLine = line.length > 0 ? line.replace(/\t/g, "  ") : " ";
+      const lineWidth = lineWidthContext.measureText(expandedLine).width;
+      if (lineWidth > maximumLineWidth) {
+        maximumLineWidth = lineWidth;
+      }
+    }
+    contentElement.style.minWidth = `${
+      Math.ceil(maximumLineWidth * 1.05) + 64
+    }px`;
+  }
+
+  let contentWidthSyncTimer = null;
+
+  /**
+   * Schedules a debounced content-width resynchronization after edits.
+   * @returns {void}
+   */
+  function scheduleContentWidthSync() {
+    if (isLineWrapEnabled) {
+      return;
+    }
+    clearTimeout(contentWidthSyncTimer);
+    contentWidthSyncTimer = setTimeout(() => {
+      contentWidthSyncTimer = null;
+      synchronizeContentWidth();
+    }, 250);
+  }
+
+  /**
    * Builds the dynamic font metrics theme for the editor.
    * @param {number} fontSize - Editor font size in pixels.
    * @returns {import("../../../assets/vendor/codemirror.mjs").Extension} Font metrics theme extension.
@@ -172,6 +227,7 @@ export function createTextEditor(errorModal) {
         tocController.refreshIfOpen();
       }
       scheduleAutosave();
+      scheduleContentWidthSync();
     }
 
     if (viewUpdate.docChanged || viewUpdate.selectionSet) {
@@ -244,6 +300,7 @@ export function createTextEditor(errorModal) {
       }
     });
   }
+
   /**
    * Animates the editor scroll position with an ease curve.
    * @param {EditorView} editorView - Editor view instance.
@@ -461,6 +518,7 @@ export function createTextEditor(errorModal) {
         fontThemeCompartment.reconfigure(createFontMetricsTheme(editorFontSize)),
       ],
     });
+    synchronizeContentWidth();
 
     if (searchController.isDialogOpen()) {
       searchController.refreshSearch();
@@ -494,6 +552,7 @@ export function createTextEditor(errorModal) {
         createFontMetricsTheme(editorFontSize),
       ),
     });
+    synchronizeContentWidth();
   }
 
   if (optionsMenuButton && optionsDropdown) {
@@ -531,6 +590,7 @@ export function createTextEditor(errorModal) {
     if (toggleLineWrapButton) {
       toggleLineWrapButton.classList.toggle("checked-item", isLineWrapEnabled);
     }
+    synchronizeContentWidth();
   }
 
   markdownTabButton.addEventListener("click", () => {
@@ -579,6 +639,7 @@ export function createTextEditor(errorModal) {
       view.setState(storedEditorStates.markdown);
 
       searchController.refreshSearch();
+      synchronizeContentWidth();
       tocController.setVisible(true);
       updateMenuState();
       displaySaveIndicator("saved", "Saved");

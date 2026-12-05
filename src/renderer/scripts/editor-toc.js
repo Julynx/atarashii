@@ -3,6 +3,8 @@
  * Dynamic Table of Contents controller extracting Markdown headings and managing interactive navigation.
  */
 
+import { EditorView } from "../../../assets/vendor/codemirror.mjs";
+
 /**
  * Extracts all valid ATX Markdown headings (H1 to H6), excluding code blocks and inline code.
  * @param {string} markdownContent - Raw Markdown source text.
@@ -132,29 +134,53 @@ export function createEditorToc(editorAccessor, searchController) {
 
   /**
    * Smoothly scrolls and focuses the editor on the target heading.
+   *
+   * Far document regions only have estimated line heights in CodeMirror's
+   * height map (soft-wrapped paragraphs are measured lazily), so scrolling
+   * straight to a computed offset can land off-target. The navigation
+   * therefore jumps with CodeMirror's own scrollIntoView effect (which
+   * re-measures as the viewport reaches the target) and then settles to the
+   * upper-third position using the now-measured coordinates.
    * @param {{lineIndex: number, charIndex: number}} heading - Target heading descriptor.
    * @returns {void}
    */
   function navigateToHeading(heading) {
     const editorView = editorAccessor.view;
     const documentPosition = heading.charIndex;
-    const blockInfo = editorView.lineBlockAt(documentPosition);
-
-    const blockTop = blockInfo.top;
-    const blockHeight = blockInfo.height;
-    const currentScrollTop = editorView.scrollDOM.scrollTop;
     const visibleViewportHeight = editorView.scrollDOM.clientHeight;
+    const scrollRect = editorView.scrollDOM.getBoundingClientRect();
+    const currentCoords = editorView.coordsAtPos(documentPosition);
 
     const isComfortablyVisible =
-      blockTop >= currentScrollTop + 40 &&
-      blockTop + blockHeight <= currentScrollTop + visibleViewportHeight - 40;
+      currentCoords &&
+      currentCoords.top >= scrollRect.top + 40 &&
+      currentCoords.bottom <= scrollRect.bottom - 40;
 
     if (!isComfortablyVisible) {
-      const targetScrollTop = Math.max(
-        0,
-        blockTop - Math.floor(visibleViewportHeight / 3),
-      );
-      scrollToScrollTopSmoothly(editorView, targetScrollTop);
+      editorView.dispatch({
+        effects: EditorView.scrollIntoView(documentPosition, { y: "center" }),
+      });
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const settledCoords = editorView.coordsAtPos(documentPosition);
+          if (!settledCoords) {
+            return;
+          }
+          const settledRect = editorView.scrollDOM.getBoundingClientRect();
+          const headingTopInDocument =
+            settledCoords.top - settledRect.top + editorView.scrollDOM.scrollTop;
+          const targetScrollTop = Math.max(
+            0,
+            headingTopInDocument - Math.floor(visibleViewportHeight / 3),
+          );
+          const correctionDelta =
+            targetScrollTop - editorView.scrollDOM.scrollTop;
+          if (Math.abs(correctionDelta) > 2) {
+            scrollToScrollTopSmoothly(editorView, targetScrollTop);
+          }
+        });
+      });
     }
 
     editorAccessor.selectDocumentPosition(documentPosition);
