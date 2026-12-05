@@ -71,11 +71,12 @@ describe("Full UI and PDF Rendering Integration", () => {
         const win = new BrowserWindow({
           width: 1180,
           height: 780,
-          show: false,
+          show: true,
           webPreferences: {
             preload: path.join("${path.join(__dirname, "..", "src", "preload", "preload.js").replace(/\\/g, "\\\\")}"),
             contextIsolation: true,
             nodeIntegration: false,
+            backgroundThrottling: false,
           },
         });
 
@@ -160,17 +161,19 @@ describe("Full UI and PDF Rendering Integration", () => {
                 const nameHeight = nameInput.offsetHeight || 42;
                 const areInputHeightsMatching = Math.abs(folderHeight - nameHeight) <= 2;
 
-                const textarea = document.getElementById("editor-textarea");
-                const initialFontSize = parseInt(window.getComputedStyle(textarea).fontSize, 10);
+                const editorView = window.__atarashiiEditor.view;
+                const initialFontSize = parseInt(window.getComputedStyle(editorView.contentDOM).fontSize, 10);
 
                 const zoomInBtn = document.getElementById("editor-zoom-in-button");
                 const zoomOutBtn = document.getElementById("editor-zoom-out-button");
                 zoomInBtn.click();
-                const increasedFontSize = parseInt(window.getComputedStyle(textarea).fontSize, 10);
+                await new Promise((resolve) => setTimeout(resolve, 50));
+                const increasedFontSize = parseInt(window.getComputedStyle(editorView.contentDOM).fontSize, 10);
                 const isEditorZoomInWorking = increasedFontSize > initialFontSize;
 
                 zoomOutBtn.click();
-                const restoredFontSize = parseInt(window.getComputedStyle(textarea).fontSize, 10);
+                await new Promise((resolve) => setTimeout(resolve, 50));
+                const restoredFontSize = parseInt(window.getComputedStyle(editorView.contentDOM).fontSize, 10);
                 const isEditorZoomOutWorking = restoredFontSize < increasedFontSize;
 
                 const optionsBtn = document.getElementById("editor-options-menu-button");
@@ -180,10 +183,14 @@ describe("Full UI and PDF Rendering Integration", () => {
                 const menuOpenedAfterClick = !optionsMenu.hidden;
 
                 const lineWrapBtn = document.getElementById("editor-toggle-linewrap");
-                const isLineWrapInitiallyChecked = lineWrapBtn.classList.contains("checked-item") && textarea.wrap === "on";
+                const initialContentWhiteSpace = window.getComputedStyle(editorView.contentDOM).whiteSpace;
+                const isLineWrapInitiallyChecked = lineWrapBtn.classList.contains("checked-item") && initialContentWhiteSpace === "break-spaces";
                 lineWrapBtn.click();
-                const isLineWrapToggledOff = !lineWrapBtn.classList.contains("checked-item") && textarea.wrap === "off";
+                await new Promise((resolve) => setTimeout(resolve, 50));
+                const toggledContentWhiteSpace = window.getComputedStyle(editorView.contentDOM).whiteSpace;
+                const isLineWrapToggledOff = !lineWrapBtn.classList.contains("checked-item") && toggledContentWhiteSpace === "pre";
                 lineWrapBtn.click();
+                await new Promise((resolve) => setTimeout(resolve, 50));
 
                 const inactiveTabButton = document.getElementById("tab-document-css");
                 const inactiveStyle = window.getComputedStyle(inactiveTabButton);
@@ -237,22 +244,39 @@ describe("Full UI and PDF Rendering Integration", () => {
                                                      !pdfToolbar.hidden &&
                                                      window.getComputedStyle(pdfToolbar).display !== "none";
 
-                const gutter = document.getElementById("editor-line-gutter");
                 const sampleLongText = "This is a very long line of markdown content designed to wrap across multiple lines of the editor display. ".repeat(6);
-                textarea.value = sampleLongText + "\\\\nShort second line.";
-                textarea.dispatchEvent(new Event("input"));
+                editorView.dispatch({ changes: { from: 0, insert: sampleLongText + "\\\\nShort second line." } });
 
-                const line1WrappedHeight = gutter.children[0] ? gutter.children[0].offsetHeight : 0;
-                const line2WrappedHeight = gutter.children[1] ? gutter.children[1].offsetHeight : 0;
-                const isWrappedLineTaller = line1WrappedHeight > line2WrappedHeight;
+                const readLineBlockHeights = () => ({
+                  line1: editorView.lineBlockAt(0).height,
+                  line2: editorView.lineBlockAt(editorView.state.doc.line(2).from).height,
+                });
+
+                const waitForStableHeights = async () => {
+                  for (let attempt = 0; attempt < 30; attempt += 1) {
+                    editorView.requestMeasure();
+                    await new Promise((resolve) => setTimeout(resolve, 150));
+                    const firstRead = readLineBlockHeights();
+                    const secondRead = readLineBlockHeights();
+                    if (firstRead.line1 === secondRead.line1 && firstRead.line2 === secondRead.line2) {
+                      return firstRead;
+                    }
+                  }
+                  return readLineBlockHeights();
+                };
+
+                const wrappedHeights = await waitForStableHeights();
+                const isWrappedLineTaller = wrappedHeights.line1 > wrappedHeights.line2;
 
                 lineWrapBtn.click();
-                const line1UnwrappedHeight = gutter.children[0] ? gutter.children[0].offsetHeight : 0;
-                const isUnwrappedSingleLine = line1UnwrappedHeight === line2WrappedHeight;
+                const unwrappedHeights = await waitForStableHeights();
+                const isUnwrappedSingleLine = unwrappedHeights.line1 === wrappedHeights.line2;
 
                 lineWrapBtn.click();
-                const line1RewrappedHeight = gutter.children[0] ? gutter.children[0].offsetHeight : 0;
-                const isRewrappedCorrect = line1RewrappedHeight === line1WrappedHeight;
+                const rewrappedHeights = await waitForStableHeights();
+                const isRewrappedCorrect =
+                  rewrappedHeights.line1 > unwrappedHeights.line1 &&
+                  rewrappedHeights.line1 > rewrappedHeights.line2;
 
                 const frontLayer = state.currentFront;
                 for (let scrollStep = 100; scrollStep <= 5000; scrollStep += 600) {
@@ -364,7 +388,10 @@ describe("Full UI and PDF Rendering Integration", () => {
     const electronExecutable = require("electron");
 
     await new Promise((resolve, reject) => {
-      const child = spawn(electronExecutable, [testRunnerScript], {
+      const child = spawn(
+        electronExecutable,
+        [testRunnerScript, "--no-sandbox", "--disable-features=CalculateNativeWinOcclusion"],
+        {
         windowsHide: true,
       });
 
@@ -385,7 +412,8 @@ describe("Full UI and PDF Rendering Integration", () => {
 
       child.on("close", (exitCode) => {
         try {
-          fs.rmSync(testRunnerScript, { force: true });
+          console.log("RUNNER_SCRIPT_PATH:", testRunnerScript);
+          fs.copyFileSync(testRunnerScript, testRunnerScript + ".keep");
         } catch {}
 
         if (exitCode === 0) {

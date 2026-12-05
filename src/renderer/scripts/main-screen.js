@@ -240,13 +240,11 @@ export function createMainScreen(screenManager, errorModal) {
     contextMenuEvent.preventDefault();
     contextMenuEvent.stopPropagation();
 
-    const textareaElement = document.getElementById("editor-textarea");
     if (
-      textareaElement &&
-      document.activeElement !== textareaElement &&
+      window.__atarashiiEditor &&
       !contextMenuEvent.target.closest("input")
     ) {
-      textareaElement.focus();
+      window.__atarashiiEditor.focus();
     }
 
     if (

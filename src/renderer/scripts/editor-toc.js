@@ -121,16 +121,11 @@ export function extractMarkdownHeadings(markdownContent) {
 
 /**
  * Creates the Table of Contents controller for the Markdown editor.
- * @param {HTMLTextAreaElement} textareaElement - Main editor textarea.
- * @param {HTMLElement} lineGutterElement - Line numbers gutter container.
+ * @param {{view: EditorView, getDocumentText: Function, selectDocumentPosition: Function, focus: Function}} editorAccessor - Editor access surface.
  * @param {{closeDialog: Function}} [searchController] - Search controller instance for mutual dialog closing.
  * @returns {object} Table of Contents controller interface.
  */
-export function createEditorToc(
-  textareaElement,
-  lineGutterElement,
-  searchController,
-) {
+export function createEditorToc(editorAccessor, searchController) {
   const toggleButton = document.getElementById("editor-toc-toggle-button");
   const tocDialog = document.getElementById("editor-toc-dialog");
   const tocListElement = document.getElementById("editor-toc-list");
@@ -141,36 +136,28 @@ export function createEditorToc(
    * @returns {void}
    */
   function navigateToHeading(heading) {
-    const gutterChildren = lineGutterElement.children;
-    const targetGutterChild = gutterChildren[heading.lineIndex];
-    const baseGutterChild = gutterChildren[0];
+    const editorView = editorAccessor.view;
+    const documentPosition = heading.charIndex;
+    const blockInfo = editorView.lineBlockAt(documentPosition);
 
-    if (targetGutterChild) {
-      const baseOffsetTop = baseGutterChild ? baseGutterChild.offsetTop : 0;
-      const headingPixelTop = targetGutterChild.offsetTop - baseOffsetTop;
-      const headingPixelHeight = targetGutterChild.offsetHeight;
-      const currentScrollTop = textareaElement.scrollTop;
-      const visibleViewportHeight = textareaElement.clientHeight;
+    const blockTop = blockInfo.top;
+    const blockHeight = blockInfo.height;
+    const currentScrollTop = editorView.scrollDOM.scrollTop;
+    const visibleViewportHeight = editorView.scrollDOM.clientHeight;
 
-      const isComfortablyVisible =
-        headingPixelTop >= currentScrollTop + 40 &&
-        headingPixelTop + headingPixelHeight <=
-          currentScrollTop + visibleViewportHeight - 40;
+    const isComfortablyVisible =
+      blockTop >= currentScrollTop + 40 &&
+      blockTop + blockHeight <= currentScrollTop + visibleViewportHeight - 40;
 
-      if (!isComfortablyVisible) {
-        const targetScrollPosition = Math.max(
-          0,
-          headingPixelTop - Math.floor(visibleViewportHeight / 3),
-        );
-        textareaElement.scrollTo({
-          top: targetScrollPosition,
-          behavior: "smooth",
-        });
-      }
+    if (!isComfortablyVisible) {
+      const targetScrollTop = Math.max(
+        0,
+        blockTop - Math.floor(visibleViewportHeight / 3),
+      );
+      scrollToScrollTopSmoothly(editorView, targetScrollTop);
     }
 
-    textareaElement.focus({ preventScroll: true });
-    textareaElement.setSelectionRange(heading.charIndex, heading.charIndex);
+    editorAccessor.selectDocumentPosition(documentPosition);
     closeDialog();
   }
 
@@ -179,7 +166,7 @@ export function createEditorToc(
    * @returns {void}
    */
   function renderHeadingsList() {
-    const markdownSource = textareaElement.value;
+    const markdownSource = editorAccessor.getDocumentText();
     const extractedHeadings = extractMarkdownHeadings(markdownSource);
 
     if (extractedHeadings.length === 0) {
@@ -310,9 +297,44 @@ export function createEditorToc(
     if (keyboardEvent.key === "Escape" && !tocDialog.hidden) {
       keyboardEvent.preventDefault();
       closeDialog();
-      textareaElement.focus();
+      editorAccessor.focus();
     }
   });
+
+  /**
+   * Animates the editor scroll position with an ease curve.
+   * @param {EditorView} editorView - Editor view instance.
+   * @param {number} targetScrollTop - Final scroll offset in pixels.
+   * @returns {void}
+   */
+  function scrollToScrollTopSmoothly(editorView, targetScrollTop) {
+    const scrollElement = editorView.scrollDOM;
+    const startScrollTop = scrollElement.scrollTop;
+    const scrollDistance = targetScrollTop - startScrollTop;
+    if (scrollDistance === 0) {
+      return;
+    }
+
+    const scrollDurationMilliseconds = 300;
+    const startTime = performance.now();
+
+    function animateScrollStep(currentTime) {
+      const linearProgress = Math.min(
+        1,
+        (currentTime - startTime) / scrollDurationMilliseconds,
+      );
+      const easedProgress =
+        linearProgress < 0.5
+          ? 2 * linearProgress * linearProgress
+          : 1 - Math.pow(-2 * linearProgress + 2, 2) / 2;
+      scrollElement.scrollTop = startScrollTop + scrollDistance * easedProgress;
+      if (linearProgress < 1) {
+        requestAnimationFrame(animateScrollStep);
+      }
+    }
+
+    requestAnimationFrame(animateScrollStep);
+  }
 
   return {
     openDialog,
@@ -324,7 +346,7 @@ export function createEditorToc(
       return !tocDialog.hidden;
     },
     getHeadings() {
-      return extractMarkdownHeadings(textareaElement.value);
+      return extractMarkdownHeadings(editorAccessor.getDocumentText());
     },
   };
 }

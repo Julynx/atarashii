@@ -159,6 +159,7 @@ describe("TOC Menu Electron Integration", () => {
             preload: path.join("${path.join(__dirname, "..", "src", "preload", "preload.js").replace(/\\/g, "\\\\")}"),
             contextIsolation: true,
             nodeIntegration: false,
+            backgroundThrottling: false,
           },
         });
 
@@ -289,7 +290,7 @@ describe("TOC Menu Electron Integration", () => {
     const electronBinaryPath = require("electron");
     const childProcess = spawn(
       electronBinaryPath,
-      [testRunnerScript, "--no-sandbox"],
+      [testRunnerScript, "--no-sandbox", "--disable-features=CalculateNativeWinOcclusion"],
       {
         env: {
           ...process.env,

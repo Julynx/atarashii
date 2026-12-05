@@ -1,9 +1,12 @@
 # Performance Improvement Plan - Editor / Panels
 
-Status: **phases A, C, and D implemented and verified; phase B measured and dropped.
-Results in Section 9.** This document records what was verified by reading the source,
-what is inferred but unmeasured, and the plan for fixes and benchmarks. Evidence class
-is marked per claim:
+Status: **superseded by the CodeMirror 6 editor migration.** Phases A, C, and D
+of the original plan were implemented and measured (see Section 9), but the
+user-reported symptoms persisted. A follow-up profiling round (Section 10)
+showed the remaining costs were native layout/paint work that the textarea
+overlay architecture cannot avoid, and the editor was migrated to CodeMirror 6.
+Section 11 records the post-migration verification numbers. Evidence class is
+marked per claim:
 
 - **[verified]** = read directly from a source file this session (line numbers cited)
 - **[recorded]** = carried over from a prior session's notes in `.syna/notes/progress.md` (not re-verified)
@@ -340,3 +343,92 @@ docking geometry of the auto-expanded panel).
   which only affects cache granularity, never output correctness.
 - `libro.md` moved from `D:\Downloads\1\libro` to `C:\Users\Omega\Downloads\1\libro`
   (user-provided this session); both paths are probed by the bench script.
+
+---
+
+## 10. Follow-up profiling (why the migration happened)
+
+The Phase-A benchmark (Section 9) measured tokenization and HTML string
+assembly in Node, but a CDP-driven profiling harness against the real Electron
+renderer (`scripts`-style harness, typing into a live `libro.md` via
+`Input.dispatchKeyEvent`, plus `Tracing`/`Profiler` capture) showed the
+remaining per-keystroke costs were elsewhere:
+
+| Measurement (250,341-byte `libro.md`) | Value |
+| --- | --- |
+| Input event → backdrop DOM update, p50 / max | 118.6 ms / 157.5 ms |
+| Frames > 26 ms while typing | 70 of 120 (worst 141 ms) |
+| CPU self-time: `synchronizeScroll` (highlighter) | 2,668 ms per typing window (~58 ms/call; writing `scrollTop` forces a synchronous full-document layout) |
+| CPU self-time: `fullRenderBackdrop` | 654 ms — the Phase-A patch path never engaged in production: after a full render the backdrop holds ~21,400 inline nodes, but the patch precondition requires `childNodes.length === blockHtmlList.length` (~2,000 blocks), so **every keystroke fell back to a full 250 KB `innerHTML` swap** |
+| Panel collapse animation: single Layout event | **626 ms** (re-soft-wrap of the entire document when the editor width changes) |
+
+Root causes, both symptoms: full-document native layout of the textarea and the
+backdrop on every keystroke and every width change, plus a broken patch path
+and forced synchronous layouts. Tokenization was already fast (1.2 ms warm) and
+irrelevant to what the user felt. Incremental fixes could have reduced the
+JS-attributed part, but the two-surface caret divergence and the ~600 ms rewrap
+on resize are architectural.
+
+## 11. CodeMirror 6 migration (the fix)
+
+The editor now runs on CodeMirror 6 (vendored ESM bundle `assets/vendor/codemirror.mjs`,
+built from `scripts/codemirror-entry.mjs` via `npm run build:vendor`):
+
+- Single rendering surface: caret, text, and highlighting live in one DOM tree,
+  so the caret-leads/letters-trail divergence is impossible by construction.
+- Viewport virtualization: only visible lines are laid out; per-keystroke and
+  per-resize layout work scales with the viewport, not the document.
+- Incremental Lezer parsing replaces the block highlighter; `$$` math spans are
+  handled by a custom inline parser (`src/renderer/scripts/markdown-language.js`).
+- Deleted modules: `syntax-highlighter.js`, `highlight-blocks.js`,
+  `editor-history.js`, and the search overlay/gutter logic in the old
+  `text-editor.js` (replaced by CM packages and `code-editor` wiring in
+  `text-editor.js`; search dialog retained and wired to a custom CM decoration
+  field in `editor-search.js`).
+- `scripts/bench-highlight.mjs` was removed with the old highlighting engine;
+  performance verification now uses the CDP harness (Section 10).
+
+### Post-migration verification (same harness, same machine, same document)
+
+| Measurement | Before (Section 10) | After |
+| --- | --- | --- |
+| Input event → text in DOM, p50 / p90 / max | 118.6 / 140.6 / 157.5 ms | **1.6 / 2.6 / 12 ms** |
+| Layout during typing: total / max (10-key window) | 490 ms / 71 ms | **5.4 ms / 1.7 ms** |
+| Style recalc during typing: total / max | 280 ms / 33 ms | **1.4 ms / 0.3 ms** |
+| Panel collapse+expand: Layout total / single max | 658 ms / **626 ms** | **13.9 ms / 4.4 ms** |
+| PrePaint during panel animation | 193 ms (max 158 ms) | **4.9 ms (max 1.4 ms)** |
+| Largest JS self-time per typing window | `synchronizeScroll` 2,668 ms | **7 ms** (CM tree diffing) |
+
+The frame-sampler in the harness (rAF deltas) is noisy under simultaneous CDP
+tracing and is not treated as authoritative; the timeline and CPU numbers above
+are the ground truth. Test suite status after the migration: full suite green
+(36/36), including the rewritten Electron integration tests
+(`tests/code-editor.test.js`) and the untouched `editor-toc` / `panel-collapse`
+suites. Notes on test-environment quirks discovered while verifying:
+
+- Electron test windows throttle rAF when hidden or occluded; the runners now
+  pass `--disable-features=CalculateNativeWinOcclusion` and set
+  `backgroundThrottling: false`, and the full-UI runner shows its window,
+  because frozen CSS transitions in hidden windows otherwise leave panels at
+  collapsed widths and skew layout measurements.
+- The performance harness types into a temp copy of the project so autosave
+  never writes to user files.
+- An adversarial review of the migration found and fixed four parity
+  regressions the automated suite had missed: the options-menu Undo/Redo/Format
+  buttons had no click handlers after the rewrite; the search dialog stole
+  focus from its own input on every match selection (multi-character queries
+  were impossible); tab switches and project loads did not refresh the search
+  controller; and match navigation always centered the viewport instead of
+  scrolling only when the match left the comfort band. Regression coverage for
+  the menu buttons and search focus retention now lives in
+  `tests/code-editor.test.js` (real `sendInputEvent` keystrokes, not
+  programmatic value writes).
+- A final end-to-end verification round in the real app (real IPC project
+  load, live converter, PDF loaded, real key events; 28 checks) surfaced one
+  more parity delta: CodeMirror's `lang-markdown` keymap auto-continues list
+  markers on Enter and deletes markup on Backspace, and its Enter transactions
+  split undo groups (a typed burst needed four Ctrl+Z presses instead of one).
+  Fixed by disabling `addKeymap` and binding Enter to a plain newline
+  insertion with the `input.type` user event, restoring exact previous
+  behavior; covered by tests in `tests/code-editor.test.js` and the
+  end-to-end battery.

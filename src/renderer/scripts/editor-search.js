@@ -1,34 +1,59 @@
 /**
  * @module editor-search
- * Document text search controller managing match highlighting, case sensitivity, and coincidence navigation.
+ * Document text search controller wiring the search dialog UI to a CodeMirror
+ * editor: query execution, match counting and navigation, case sensitivity,
+ * and full-match decoration rendering in the editor itself.
  */
 
+import {
+  Decoration,
+  EditorSelection,
+  EditorView,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+} from "../../../assets/vendor/codemirror.mjs";
+
 /**
- * Escapes characters with special meaning in HTML strings.
- * @param {string} sourceText - Raw text to escape.
- * @returns {string} HTML-escaped string.
+ * Effect carrying the prebuilt match decoration set into the editor state.
  */
-function escapeHtml(sourceText) {
-  return sourceText
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
+const setSearchMatchDecorations = StateEffect.define();
+
+const searchMatchDecoration = Decoration.mark({ class: "cm-search-match" });
+const activeSearchMatchDecoration = Decoration.mark({
+  class: "cm-search-match cm-search-match-active",
+});
+
+/**
+ * State field holding the match decoration set; replays position mapping on
+ * document changes so highlights follow edits while the dialog is open.
+ */
+const searchMatchField = StateField.define({
+  create() {
+    return Decoration.none;
+  },
+  update(decorations, transaction) {
+    const decorationsEffect = transaction.effects.find((effect) =>
+      effect.is(setSearchMatchDecorations),
+    );
+    if (decorationsEffect) {
+      return decorationsEffect.value;
+    }
+    if (transaction.docChanged) {
+      return decorations.map(transaction.changes);
+    }
+    return decorations;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 /**
  * Creates the editor search controller.
- * @param {HTMLTextAreaElement} textareaElement - Main editor textarea.
- * @param {HTMLElement} backdropElement - Highlighting backdrop element behind textarea.
- * @param {Function} [onOpenDialog] - Optional callback invoked when search dialog opens.
+ * @param {{view: EditorView, getDocumentText: Function, focus: Function}} editorAccessor - Editor access surface.
+ * @param {Function} [onOpenDialog] - Optional callback invoked when the search dialog opens.
  * @returns {object} Search controller interface.
  */
-export function createEditorSearch(
-  textareaElement,
-  backdropElement,
-  onOpenDialog,
-) {
+export function createEditorSearch(editorAccessor, onOpenDialog) {
   const toggleButton = document.getElementById("editor-search-toggle-button");
   const searchDialog = document.getElementById("editor-search-dialog");
   const searchInput = document.getElementById("editor-search-input");
@@ -44,139 +69,23 @@ export function createEditorSearch(
   let activeMatchIndex = -1;
 
   /**
-   * Marks the backdrop DOM as no longer owned by the syntax highlighter,
-   * so the next highlight render rebuilds it fully instead of patching.
-   * @returns {void}
+   * Determines whether the search dialog is currently open.
+   * @returns {boolean} Open state.
    */
-  function releaseBackdropOwnership() {
-    const dataset = backdropElement.dataset;
-    if (typeof dataset !== 'undefined') {
-      dataset.highlightOwned = '0';
-    }
+  function isDialogOpen() {
+    return !searchDialog.hidden;
   }
 
   /**
-   * Synchronizes backdrop padding with textarea scrollbar presence.
-   * @returns {void}
+   * Collects every occurrence of the query in the document content.
+   * @param {string} documentContent - Document source text.
+   * @param {string} rawQuery - Search query.
+   * @param {boolean} caseSensitive - Whether matching is case-sensitive.
+   * @returns {Array<{start: number, end: number}>} Match ranges.
    */
-  function synchronizeLayout() {
-    const scrollbarWidth = textareaElement.offsetWidth - textareaElement.clientWidth;
-    backdropElement.style.paddingRight = `${14 + scrollbarWidth}px`;
-  }
-
-  /**
-   * Synchronizes backdrop scroll offsets with textarea scroll offsets.
-   * @returns {void}
-   */
-  function synchronizeScroll() {
-    backdropElement.scrollTop = textareaElement.scrollTop;
-    backdropElement.scrollLeft = textareaElement.scrollLeft;
-  }
-
-  /**
-   * Scrolls the active coincidence into visible textarea view.
-   * @returns {void}
-   */
-  function scrollActiveMatchIntoView() {
-    const activeHighlightElement = backdropElement.querySelector(".search-highlight.active-highlight");
-    if (!activeHighlightElement) {
-      return;
-    }
-
-    const highlightTop = activeHighlightElement.offsetTop;
-    const highlightHeight = activeHighlightElement.offsetHeight;
-    const currentScrollTop = textareaElement.scrollTop;
-    const visibleHeight = textareaElement.clientHeight;
-
-    if (highlightTop < currentScrollTop + 40 || highlightTop + highlightHeight > currentScrollTop + visibleHeight - 40) {
-      const centeredScroll = Math.max(0, highlightTop - Math.floor(visibleHeight / 2));
-      textareaElement.scrollTop = centeredScroll;
-    }
-  }
-
-  /**
-   * Re-renders backdrop HTML content with highlighted search coincidences.
-   * @returns {void}
-   */
-  function renderBackdrop() {
-    synchronizeLayout();
-
-    if (searchDialog.hidden || matches.length === 0 || activeMatchIndex === -1) {
-      if (backdropElement.childNodes.length > 0) {
-        backdropElement.replaceChildren();
-        releaseBackdropOwnership();
-      }
-      return;
-    }
-
-    const documentContent = textareaElement.value;
-    let assembledHtml = "";
-    let cursorIndex = 0;
-
-    for (let index = 0; index < matches.length; index += 1) {
-      const match = matches[index];
-      const leadingSlice = documentContent.substring(cursorIndex, match.start);
-      const matchedSlice = documentContent.substring(match.start, match.end);
-      const isActive = index === activeMatchIndex;
-      const highlightClass = isActive
-        ? "search-highlight active-highlight"
-        : "search-highlight";
-
-      assembledHtml += escapeHtml(leadingSlice);
-      assembledHtml += `<mark class="${highlightClass}">${escapeHtml(matchedSlice)}</mark>`;
-      cursorIndex = match.end;
-    }
-
-    assembledHtml += escapeHtml(documentContent.substring(cursorIndex));
-    if (documentContent.endsWith("\n")) {
-      assembledHtml += "<br>";
-    }
-
-    backdropElement.innerHTML = assembledHtml;
-    releaseBackdropOwnership();
-  }
-
-  /**
-   * Updates coincidence counter display and synchronizes active highlight.
-   * @returns {void}
-   */
-  function updateHighlightsAndScroll() {
-    if (matches.length === 0) {
-      counterLabel.textContent = "0 / 0";
-      activeMatchIndex = -1;
-      renderBackdrop();
-      return;
-    }
-
-    counterLabel.textContent = `${activeMatchIndex + 1} / ${matches.length}`;
-    renderBackdrop();
-    scrollActiveMatchIntoView();
-
-    const activeMatch = matches[activeMatchIndex];
-    if (activeMatch) {
-      textareaElement.setSelectionRange(activeMatch.start, activeMatch.end);
-    }
-  }
-
-  /**
-   * Executes search query across the current document content.
-   * @returns {void}
-   */
-  function executeSearch() {
-    const rawQuery = searchInput.value;
-    clearButton.hidden = rawQuery.length === 0;
-
-    if (rawQuery.length === 0) {
-      matches = [];
-      activeMatchIndex = -1;
-      counterLabel.textContent = "0 / 0";
-      renderBackdrop();
-      return;
-    }
-
-    const documentContent = textareaElement.value;
-    const targetHaystack = isCaseSensitive ? documentContent : documentContent.toLowerCase();
-    const targetNeedle = isCaseSensitive ? rawQuery : rawQuery.toLowerCase();
+  function findMatches(documentContent, rawQuery, caseSensitive) {
+    const targetHaystack = caseSensitive ? documentContent : documentContent.toLowerCase();
+    const targetNeedle = caseSensitive ? rawQuery : rawQuery.toLowerCase();
 
     const collectedMatches = [];
     let searchStartIndex = 0;
@@ -195,17 +104,108 @@ export function createEditorSearch(
       searchStartIndex = occurrenceIndex + Math.max(1, targetNeedle.length);
     }
 
-    matches = collectedMatches;
+    return collectedMatches;
+  }
 
-    if (matches.length === 0) {
-      activeMatchIndex = -1;
-      counterLabel.textContent = "0 / 0";
-      renderBackdrop();
+  /**
+   * Builds the decoration set describing all matches and the active one.
+   * @returns {DecorationSet} Match decorations, or Decoration.none when closed/empty.
+   */
+  function collectMatchDecorations() {
+    if (searchDialog.hidden || matches.length === 0) {
+      return Decoration.none;
+    }
+
+    const decorationBuilder = new RangeSetBuilder();
+    for (let index = 0; index < matches.length; index += 1) {
+      const match = matches[index];
+      decorationBuilder.add(
+        match.start,
+        match.end,
+        index === activeMatchIndex ? activeSearchMatchDecoration : searchMatchDecoration,
+      );
+    }
+    return decorationBuilder.finish();
+  }
+
+  /**
+   * Publishes the current match decorations into the editor state.
+   * @returns {void}
+   */
+  function publishMatchDecorations() {
+    const editorView = editorAccessor.view;
+    if (!editorView) {
+      return;
+    }
+    editorView.dispatch({
+      effects: setSearchMatchDecorations.of(collectMatchDecorations()),
+    });
+  }
+
+  /**
+   * Updates the coincidence counter display.
+   * @returns {void}
+   */
+  function updateCounter() {
+    counterLabel.textContent =
+      matches.length === 0 ? "0 / 0" : `${activeMatchIndex + 1} / ${matches.length}`;
+  }
+
+  /** Margin in pixels beyond which a match counts as outside the comfortable view. */
+  const COMFORT_MARGIN_PIXELS = 40;
+
+  /**
+   * Selects the match at the given index; scrolls it into view only when it
+   * sits outside the comfortable viewport band, matching the previous
+   * textarea overlay behavior.
+   * @param {number} index - Match index.
+   * @returns {void}
+   */
+  function selectMatch(index) {
+    const match = matches[index];
+    if (!match) {
       return;
     }
 
-    activeMatchIndex = 0;
-    updateHighlightsAndScroll();
+    const editorView = editorAccessor.view;
+    const transaction = {
+      selection: EditorSelection.range(match.start, match.end),
+    };
+
+    const blockInfo = editorView.lineBlockAt(match.start);
+    const currentScrollTop = editorView.scrollDOM.scrollTop;
+    const visibleViewportHeight = editorView.scrollDOM.clientHeight;
+    const isComfortablyVisible =
+      blockInfo.top >= currentScrollTop + COMFORT_MARGIN_PIXELS &&
+      blockInfo.top + blockInfo.height <=
+        currentScrollTop + visibleViewportHeight - COMFORT_MARGIN_PIXELS;
+
+    if (!isComfortablyVisible) {
+      transaction.effects = EditorView.scrollIntoView(match.start, {
+        y: "center",
+      });
+    }
+
+    editorView.dispatch(transaction);
+  }
+
+  /**
+   * Executes the search query across the current document content.
+   * @returns {void}
+   */
+  function executeSearch() {
+    const rawQuery = searchInput.value;
+    clearButton.hidden = rawQuery.length === 0;
+
+    matches =
+      rawQuery.length === 0
+        ? []
+        : findMatches(editorAccessor.getDocumentText(), rawQuery, isCaseSensitive);
+    activeMatchIndex = matches.length === 0 ? -1 : 0;
+
+    updateCounter();
+    publishMatchDecorations();
+    selectMatch(activeMatchIndex);
   }
 
   /**
@@ -217,7 +217,9 @@ export function createEditorSearch(
       return;
     }
     activeMatchIndex = (activeMatchIndex + 1) % matches.length;
-    updateHighlightsAndScroll();
+    updateCounter();
+    publishMatchDecorations();
+    selectMatch(activeMatchIndex);
   }
 
   /**
@@ -229,7 +231,9 @@ export function createEditorSearch(
       return;
     }
     activeMatchIndex = (activeMatchIndex - 1 + matches.length) % matches.length;
-    updateHighlightsAndScroll();
+    updateCounter();
+    publishMatchDecorations();
+    selectMatch(activeMatchIndex);
   }
 
   /**
@@ -239,8 +243,8 @@ export function createEditorSearch(
   function clearHighlights() {
     matches = [];
     activeMatchIndex = -1;
-    counterLabel.textContent = "0 / 0";
-    renderBackdrop();
+    updateCounter();
+    publishMatchDecorations();
   }
 
   /**
@@ -266,7 +270,7 @@ export function createEditorSearch(
     searchDialog.hidden = true;
     toggleButton.classList.remove("active");
     clearHighlights();
-    textareaElement.focus();
+    editorAccessor.focus();
   }
 
   toggleButton.addEventListener("click", () => {
@@ -324,26 +328,16 @@ export function createEditorSearch(
     }
   });
 
-  window.addEventListener("resize", () => {
-    synchronizeLayout();
-  });
-
   return {
     openDialog,
     closeDialog,
     refreshSearch() {
-      if (!searchDialog.hidden) {
+      if (isDialogOpen()) {
         executeSearch();
-      } else if (backdropElement.childNodes.length > 0) {
-        backdropElement.replaceChildren();
-        releaseBackdropOwnership();
       }
     },
-    synchronizeScroll,
-    synchronizeLayout,
-    isDialogOpen() {
-      return !searchDialog.hidden;
-    },
+    clearHighlights,
+    isDialogOpen,
     getMatchCount() {
       return matches.length;
     },
@@ -352,3 +346,5 @@ export function createEditorSearch(
     },
   };
 }
+
+export { searchMatchField };
