@@ -1004,9 +1004,17 @@ html {
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease,
-    color 0.15s ease;
+    color 0.15s ease,
+    opacity 0.15s ease,
+    visibility 0.15s ease;
   width: 24px;
   z-index: 100;
+}
+
+.panel-toggle-handle.handle-hidden {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
 }
 
 .panel-toggle-handle:hover {
@@ -1100,10 +1108,10 @@ html {
   background-color: var(--black);
   border-right: 1px solid var(--dark-gray);
   color: var(--gray);
-  padding: 12px 8px 12px 10px;
+  padding: 0 8px 0 10px;
   text-align: right;
   user-select: none;
-  width: 48px;
+  width: 56px;
 }
 
 .code-editor .cm-lineNumbers.cm-gutter {

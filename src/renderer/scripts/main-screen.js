@@ -70,15 +70,40 @@ export function createMainScreen(screenManager, errorModal) {
   }
 
   /**
-   * Keeps at least one workspace panel visible: collapsing the last visible
-   * panel re-expands the other one inside the same event loop tick, so both
-   * class changes share a single transition.
+   * Keeps the workspace from collapsing into a single panel: when the user
+   * collapses the last expanded panel, both panels re-expand side-by-side
+   * instead. All class changes happen in the same event loop tick, so both
+   * panels share a single transition.
    * @returns {void}
    */
-  function ensurePanelInvariant(collapsedPanelElement, expandOtherPanel) {
-    if (collapsedPanelElement.classList.contains("panel-collapsed")) {
-      expandOtherPanel();
+  function ensurePanelInvariant() {
+    if (
+      leftPanelElement.classList.contains("panel-collapsed") &&
+      rightPanelElement.classList.contains("panel-collapsed")
+    ) {
+      expandLeftPanel();
+      expandRightPanel();
     }
+  }
+
+  /**
+   * Shows or hides each panel's toggle handle. While exactly one panel is
+   * collapsed, the expanded panel's handle is redundant — both arrows would
+   * expand the collapsed panel — so only the collapsed panel keeps its arrow.
+   * @returns {void}
+   */
+  function synchronizePanelHandleVisibility() {
+    const isLeftCollapsed = leftPanelElement.classList.contains("panel-collapsed");
+    const isRightCollapsed = rightPanelElement.classList.contains("panel-collapsed");
+    const exactlyOnePanelCollapsed = isLeftCollapsed !== isRightCollapsed;
+    leftCollapseButton.classList.toggle(
+      "handle-hidden",
+      !isLeftCollapsed && exactlyOnePanelCollapsed,
+    );
+    rightCollapseButton.classList.toggle(
+      "handle-hidden",
+      !isRightCollapsed && exactlyOnePanelCollapsed,
+    );
   }
 
   /**
@@ -96,8 +121,9 @@ export function createMainScreen(screenManager, errorModal) {
       leftCollapseButton.title = "Expand left panel";
       leftCollapseButton.setAttribute("aria-label", "Expand left panel");
       leftCollapseButton.setAttribute("aria-expanded", "false");
-      ensurePanelInvariant(leftPanelElement, expandRightPanel);
+      ensurePanelInvariant();
     }
+    synchronizePanelHandleVisibility();
   }
 
   /**
@@ -115,8 +141,9 @@ export function createMainScreen(screenManager, errorModal) {
       rightCollapseButton.title = "Expand right panel";
       rightCollapseButton.setAttribute("aria-label", "Expand right panel");
       rightCollapseButton.setAttribute("aria-expanded", "false");
-      ensurePanelInvariant(rightPanelElement, expandLeftPanel);
+      ensurePanelInvariant();
     }
+    synchronizePanelHandleVisibility();
   }
 
   /**
@@ -173,6 +200,7 @@ export function createMainScreen(screenManager, errorModal) {
     rightCollapseButton.setAttribute("aria-expanded", "true");
 
     switchRightPanelTab("pdf");
+    synchronizePanelHandleVisibility();
 
     try {
       const readResult = await window.atarashiiApi.readProjectDocuments(

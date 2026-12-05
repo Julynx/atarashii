@@ -177,7 +177,7 @@ export function createEditorToc(editorAccessor, searchController) {
           const correctionDelta =
             targetScrollTop - editorView.scrollDOM.scrollTop;
           if (Math.abs(correctionDelta) > 2) {
-            scrollToScrollTopSmoothly(editorView, targetScrollTop);
+            editorView.scrollDOM.scrollTop = targetScrollTop;
           }
         });
       });
@@ -326,41 +326,6 @@ export function createEditorToc(editorAccessor, searchController) {
       editorAccessor.focus();
     }
   });
-
-  /**
-   * Animates the editor scroll position with an ease curve.
-   * @param {EditorView} editorView - Editor view instance.
-   * @param {number} targetScrollTop - Final scroll offset in pixels.
-   * @returns {void}
-   */
-  function scrollToScrollTopSmoothly(editorView, targetScrollTop) {
-    const scrollElement = editorView.scrollDOM;
-    const startScrollTop = scrollElement.scrollTop;
-    const scrollDistance = targetScrollTop - startScrollTop;
-    if (scrollDistance === 0) {
-      return;
-    }
-
-    const scrollDurationMilliseconds = 300;
-    const startTime = performance.now();
-
-    function animateScrollStep(currentTime) {
-      const linearProgress = Math.min(
-        1,
-        (currentTime - startTime) / scrollDurationMilliseconds,
-      );
-      const easedProgress =
-        linearProgress < 0.5
-          ? 2 * linearProgress * linearProgress
-          : 1 - Math.pow(-2 * linearProgress + 2, 2) / 2;
-      scrollElement.scrollTop = startScrollTop + scrollDistance * easedProgress;
-      if (linearProgress < 1) {
-        requestAnimationFrame(animateScrollStep);
-      }
-    }
-
-    requestAnimationFrame(animateScrollStep);
-  }
 
   return {
     openDialog,

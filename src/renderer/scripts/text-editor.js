@@ -79,10 +79,41 @@ export function createTextEditor(errorModal) {
 
   /**
    * Canvas context used to estimate line widths for the content-width
-   * computation in no-wrap mode.
+   * computation in no-wrap mode, and to measure the monospace digit width
+   * for the line-number gutter sizing.
    */
   const lineWidthCanvas = document.createElement("canvas");
   const lineWidthContext = lineWidthCanvas.getContext("2d");
+
+  /**
+   * Measures the monospace character width for the active font size using
+   * canvas text measurement.
+   * @returns {number} Character width in pixels.
+   */
+  function measureEditorCharWidth() {
+    lineWidthContext.font = `${editorFontSize}px ${EDITOR_FONT_FAMILY}`;
+    return lineWidthContext.measureText("0").width;
+  }
+
+  /**
+   * Sizes the line-number gutter to the document's digit count plus one
+   * headroom digit, so growing past a power of ten (line 999 to 1000) does
+   * not reflow the editor content mid-editing. The gutter narrows for small
+   * documents and widens for large ones.
+   * @returns {void}
+   */
+  function synchronizeGutterWidth() {
+    const guttersElement = mountElement.querySelector(".cm-gutters");
+    if (!guttersElement) {
+      return;
+    }
+    const headroomDigitCount = String(view.state.doc.lines).length + 1;
+    const targetWidth = Math.ceil(headroomDigitCount * measureEditorCharWidth()) + 21;
+    const targetWidthStyle = `${targetWidth}px`;
+    if (guttersElement.style.width !== targetWidthStyle) {
+      guttersElement.style.width = targetWidthStyle;
+    }
+  }
 
   /**
    * Pins the horizontal scroll extent to a constant value while scrolling.
@@ -228,6 +259,7 @@ export function createTextEditor(errorModal) {
       }
       scheduleAutosave();
       scheduleContentWidthSync();
+      synchronizeGutterWidth();
     }
 
     if (viewUpdate.docChanged || viewUpdate.selectionSet) {
@@ -519,6 +551,7 @@ export function createTextEditor(errorModal) {
       ],
     });
     synchronizeContentWidth();
+    synchronizeGutterWidth();
 
     if (searchController.isDialogOpen()) {
       searchController.refreshSearch();
@@ -553,6 +586,7 @@ export function createTextEditor(errorModal) {
       ),
     });
     synchronizeContentWidth();
+    synchronizeGutterWidth();
   }
 
   if (optionsMenuButton && optionsDropdown) {
@@ -640,6 +674,7 @@ export function createTextEditor(errorModal) {
 
       searchController.refreshSearch();
       synchronizeContentWidth();
+      synchronizeGutterWidth();
       tocController.setVisible(true);
       updateMenuState();
       displaySaveIndicator("saved", "Saved");
