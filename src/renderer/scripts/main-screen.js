@@ -46,6 +46,42 @@ export function createMainScreen(screenManager, errorModal) {
   let pdfUpdateUnsubscribe = null;
 
   /**
+   * Expands the left workspace panel.
+   * @returns {void}
+   */
+  function expandLeftPanel() {
+    leftPanelElement.classList.remove("panel-collapsed");
+    leftArrowIcon.src = "../../assets/icons/arrow-left.svg";
+    leftCollapseButton.title = "Collapse left panel";
+    leftCollapseButton.setAttribute("aria-label", "Collapse left panel");
+    leftCollapseButton.setAttribute("aria-expanded", "true");
+  }
+
+  /**
+   * Expands the right workspace panel.
+   * @returns {void}
+   */
+  function expandRightPanel() {
+    rightPanelElement.classList.remove("panel-collapsed");
+    rightArrowIcon.src = "../../assets/icons/arrow-right.svg";
+    rightCollapseButton.title = "Collapse right panel";
+    rightCollapseButton.setAttribute("aria-label", "Collapse right panel");
+    rightCollapseButton.setAttribute("aria-expanded", "true");
+  }
+
+  /**
+   * Keeps at least one workspace panel visible: collapsing the last visible
+   * panel re-expands the other one inside the same event loop tick, so both
+   * class changes share a single transition.
+   * @returns {void}
+   */
+  function ensurePanelInvariant(collapsedPanelElement, expandOtherPanel) {
+    if (collapsedPanelElement.classList.contains("panel-collapsed")) {
+      expandOtherPanel();
+    }
+  }
+
+  /**
    * Toggles collapsed presentation on the left workspace panel.
    * @returns {void}
    */
@@ -53,17 +89,14 @@ export function createMainScreen(screenManager, errorModal) {
     const isCurrentlyCollapsed =
       leftPanelElement.classList.contains("panel-collapsed");
     if (isCurrentlyCollapsed) {
-      leftPanelElement.classList.remove("panel-collapsed");
-      leftArrowIcon.src = "../../assets/icons/arrow-left.svg";
-      leftCollapseButton.title = "Collapse left panel";
-      leftCollapseButton.setAttribute("aria-label", "Collapse left panel");
-      leftCollapseButton.setAttribute("aria-expanded", "true");
+      expandLeftPanel();
     } else {
       leftPanelElement.classList.add("panel-collapsed");
       leftArrowIcon.src = "../../assets/icons/arrow-right.svg";
       leftCollapseButton.title = "Expand left panel";
       leftCollapseButton.setAttribute("aria-label", "Expand left panel");
       leftCollapseButton.setAttribute("aria-expanded", "false");
+      ensurePanelInvariant(leftPanelElement, expandRightPanel);
     }
   }
 
@@ -75,17 +108,14 @@ export function createMainScreen(screenManager, errorModal) {
     const isCurrentlyCollapsed =
       rightPanelElement.classList.contains("panel-collapsed");
     if (isCurrentlyCollapsed) {
-      rightPanelElement.classList.remove("panel-collapsed");
-      rightArrowIcon.src = "../../assets/icons/arrow-right.svg";
-      rightCollapseButton.title = "Collapse right panel";
-      rightCollapseButton.setAttribute("aria-label", "Collapse right panel");
-      rightCollapseButton.setAttribute("aria-expanded", "true");
+      expandRightPanel();
     } else {
       rightPanelElement.classList.add("panel-collapsed");
       rightArrowIcon.src = "../../assets/icons/arrow-left.svg";
       rightCollapseButton.title = "Expand right panel";
       rightCollapseButton.setAttribute("aria-label", "Expand right panel");
       rightCollapseButton.setAttribute("aria-expanded", "false");
+      ensurePanelInvariant(rightPanelElement, expandLeftPanel);
     }
   }
 

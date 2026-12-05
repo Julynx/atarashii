@@ -102,7 +102,11 @@ describe("Full UI and PDF Rendering Integration", () => {
                 const { jumpToPage } = await import("./scripts/pdf-viewer/pdf.js");
                 const { state } = await import("./scripts/pdf-viewer/state.js");
 
+                let loadWaits = 0;
                 while (document.getElementById("screen-loading").classList.contains("active-screen")) {
+                  if (++loadWaits > 200) {
+                    throw new Error("loading screen did not clear within 10 seconds");
+                  }
                   await new Promise((resolve) => setTimeout(resolve, 50));
                 }
                 await new Promise((resolve) => setTimeout(resolve, 100));

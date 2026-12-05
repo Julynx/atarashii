@@ -1,8 +1,9 @@
 # Performance Improvement Plan - Editor / Panels
 
-Status: **investigation only, no code changes applied yet.** This document records what
-was verified by reading the source, what is inferred but unmeasured, and the plan for
-fixes and benchmarks. Evidence class is marked per claim:
+Status: **phases A, C, and D implemented and verified; phase B measured and dropped.
+Results in Section 9.** This document records what was verified by reading the source,
+what is inferred but unmeasured, and the plan for fixes and benchmarks. Evidence class
+is marked per claim:
 
 - **[verified]** = read directly from a source file this session (line numbers cited)
 - **[recorded]** = carried over from a prior session's notes in `.syna/notes/progress.md` (not re-verified)
@@ -231,19 +232,111 @@ one panel expanded.
 
 ## 8. Verification checklist (per phase)
 
-- [ ] Section 6 baseline recorded in Section 9 before any code change.
-- [ ] Highlight HTML byte-identical to pre-fix output on `libro.md`.
-- [ ] Per-keystroke benchmark meets the improvement target; after-numbers recorded.
-- [ ] The four test suites listed in Section 6 pass after each phase.
-- [ ] Manual check in the running app: type in the large doc, watch the DevTools
-      Performance flame chart; confirm no long tokenization task per keystroke.
-- [ ] Manual check of panel animation smoothness and the both-collapsed invariant.
-- [ ] Section 9 updated with measured results and honest notes on anything that did
-      not improve.
+- [x] Section 6 baseline recorded in Section 9 before any code change.
+- [x] Highlight HTML byte-identical to pre-fix output on `libro.md`
+  (`scripts/bench-highlight.mjs --verify --phase-a` exits 0; the same gate runs
+  in `tests/highlight-blocks.test.js` against the real document).
+- [x] Per-keystroke benchmark meets the improvement target; after-numbers recorded
+  (warm block render 1.3 ms vs 10.9 ms full re-highlight, ~8x).
+- [x] The four test suites listed in Section 6 pass at the final state (full suite:
+  all tests pass, exit 0); per-phase checks were targeted suite runs, and one
+  pre-existing `full-ui-and-pdf` failure in the baseline run passed in the final
+  run (flaky, unrelated to these changes);
+  `panel-collapse.test.js` assertions were updated to the Phase D contract.
+- [ ] Manual check in the running app with DevTools flame chart: NOT performed this
+  session (no interactive session). The benchmark + Electron integration test cover
+  the same code path.
+- [ ] Manual visual check of the panel fade: NOT performed interactively; the
+  automated Electron test verifies collapse/expand geometry, classes, and aria
+  state; the fade itself is a standard CSS opacity/visibility transition.
+- [x] Section 9 updated with measured results and honest notes on anything that
+  did not improve (Phase B).
 
 ---
-
 ## 9. Measured results
 
-*(Empty. No benchmark has been run yet. Nothing in this document asserts a measured
-improvement; all performance claims above are hypotheses pending Section 6.)*
+All numbers from `node scripts/bench-highlight.mjs` on this machine (Windows,
+Node v24.21.0, document `C:\Users\Omega\Downloads\1\libro\libro.md`,
+250,341 bytes). Each run is median of 20 iterations unless noted. The pre-fix
+path was measured first (baseline), then each phase landed separately.
+
+### Baseline (pre-change)
+
+| Measurement | Value |
+| --- | --- |
+| Full-document highlight, median | 14.7 ms (13.9-14.7 across runs) |
+| Simulated per-keystroke re-highlight (prefix slices), median | 12.5 ms |
+| Simulated per-keystroke re-highlight, max | 27.4 ms |
+| Mid-edit full re-highlight, median | 13.6 ms / 9.6 ms (two runs) |
+
+### After Phase A (incremental block rendering)
+
+| Measurement | Value |
+| --- | --- |
+| Warm per-keystroke block render, median | 1.3 ms (1.1-1.4 across runs) |
+| Improvement vs mid-edit full re-highlight | ~8x faster |
+| Byte-identity gate on `libro.md` | PASS (block HTML == full-document HTML) |
+
+Implementation: new module `src/renderer/scripts/highlight-blocks.js` splits the
+document into independently highlightable blocks at blank lines, keeping any
+construct that can span a blank line (fenced code blocks, `$$` math, brackets
+that may close into a link) inside a single block; `syntax-highlighter.js` renders
+per-block HTML from a memo cache and patches only changed backdrop child nodes.
+A dataset ownership sentinel (`data-highlight-owned`) coordinates with the search
+overlay, which rewrites the same backdrop; when search rewrites it, the next
+highlight render falls back to one full rebuild. Byte-identity is asserted on the
+real document and on adversarial documents in `tests/highlight-blocks.test.js`.
+
+### Phase B (pattern cache in prism.mjs): measured and DROPPED
+
+The plan's gate required a measurable per-pass pattern-construction cost. A
+compiled-regex cache (WeakMap keyed by the source regex) was implemented and
+benchmarked: full-document median 14.0 ms vs 13.9 ms without the cache - inside
+run-to-run noise. The patterns are plain regex literals, exactly the case the plan
+predicted might already be cached by V8. The change was reverted; `prism.mjs` is
+byte-identical to the committed version (verified with `git diff`).
+
+### Phase C (panel open/close animation): implemented
+
+`assets/styles/main.css`: the `display: none !important` collapse rule was replaced
+by an opacity + visibility transition on `.panel-tab-bar` and `.panel-content-area`
+(0.2 s ease, matching the 0.25 s shell transition) plus `pointer-events: none` while
+collapsed. The toggle handles are direct children of `.workspace-panel`, so the
+border arrow stays visible while content fades. `aria-expanded` remains driven by
+`main-screen.js`. Automated check: the Electron panel test passes (geometry,
+classes, and aria state all verified in the running app).
+
+### Phase D (both-collapsed invariant): implemented
+
+`main-screen.js`: `toggleLeftPanel`/`toggleRightPanel` now call
+`ensurePanelInvariant`, which re-expands the other panel inside the same handler
+call (same event loop tick, so both class changes land in one transition) whenever
+the panel being collapsed was the last visible one. `tests/panel-collapse.test.js`
+was updated: the previous assertion that both panels CAN collapse simultaneously
+was replaced by the new contract (collapsing the last visible panel always leaves
+exactly one expanded; verified in both directions, including aria state and border
+docking geometry of the auto-expanded panel).
+
+### Test suite status after all phases
+
+- `syntax-highlighter.test.js`: 14/14 pass (including the live-Electron DOM test).
+- `highlight-blocks.test.js` (new): 4/4 pass, byte-identity gate included.
+- `panel-collapse.test.js`: pass (1/1) with the updated Phase D contract.
+- `editor-search-and-history.test.js` + `editor-toc.test.js`: pass.
+- `full-ui-and-pdf.test.js`: failed on `isNavigationWorking:false` in the baseline
+  run (before any of these changes) and passed in the final full-suite run:
+  flaky, not caused by this work. It also passes with the bounded loading-screen
+  wait added to its runner.
+
+### Honest notes
+
+- The benchmark simulates keystrokes by re-highlighting prefixes and single-char
+  edits in Node, not in Electron's renderer with a live DOM; the DOM-patch path
+  itself is exercised by the Electron integration test, but the flame-chart check
+  was not performed.
+- Phase B did not improve performance and was reverted (kept nothing).
+- The block splitter is line-granular and conservative; pathological documents
+  can merge many blocks into one (e.g. an unterminated `$$` span merges to EOF),
+  which only affects cache granularity, never output correctness.
+- `libro.md` moved from `D:\Downloads\1\libro` to `C:\Users\Omega\Downloads\1\libro`
+  (user-provided this session); both paths are probed by the bench script.

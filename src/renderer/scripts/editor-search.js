@@ -44,6 +44,18 @@ export function createEditorSearch(
   let activeMatchIndex = -1;
 
   /**
+   * Marks the backdrop DOM as no longer owned by the syntax highlighter,
+   * so the next highlight render rebuilds it fully instead of patching.
+   * @returns {void}
+   */
+  function releaseBackdropOwnership() {
+    const dataset = backdropElement.dataset;
+    if (typeof dataset !== 'undefined') {
+      dataset.highlightOwned = '0';
+    }
+  }
+
+  /**
    * Synchronizes backdrop padding with textarea scrollbar presence.
    * @returns {void}
    */
@@ -92,6 +104,7 @@ export function createEditorSearch(
     if (searchDialog.hidden || matches.length === 0 || activeMatchIndex === -1) {
       if (backdropElement.childNodes.length > 0) {
         backdropElement.replaceChildren();
+        releaseBackdropOwnership();
       }
       return;
     }
@@ -120,6 +133,7 @@ export function createEditorSearch(
     }
 
     backdropElement.innerHTML = assembledHtml;
+    releaseBackdropOwnership();
   }
 
   /**
@@ -322,6 +336,7 @@ export function createEditorSearch(
         executeSearch();
       } else if (backdropElement.childNodes.length > 0) {
         backdropElement.replaceChildren();
+        releaseBackdropOwnership();
       }
     },
     synchronizeScroll,

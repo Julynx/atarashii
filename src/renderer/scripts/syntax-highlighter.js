@@ -1,9 +1,11 @@
 /**
  * @module syntax-highlighter
  * Syntax highlighting coordinator synchronizing styled backdrop tokens with editor textarea.
+ * Phase A: renders Markdown incrementally per block (see docs/PERFORMANCE_IMPROVEMENT_PLAN.md).
  */
 
 import { Prism, escapeHtml } from "../../../assets/vendor/prism.mjs";
+import { splitMarkdownBlocks, highlightBlocks } from "./highlight-blocks.js";
 
 /**
  * Creates the syntax highlighter controller.
@@ -16,6 +18,9 @@ export function createSyntaxHighlighter(textareaElement, syntaxBackdropElement) 
   let cachedSourceText = null;
   let cachedRenderedHtml = null;
   let renderDebounceTimer = null;
+  let cachedBlockHtmlList = null;
+  const blockHtmlCache = new Map();
+  const MAX_BLOCK_HTML_CACHE_ENTRIES = 4096;
 
   /**
    * Synchronizes syntax backdrop padding with textarea scrollbar presence.
@@ -66,7 +71,112 @@ export function createSyntaxHighlighter(textareaElement, syntaxBackdropElement) 
   }
 
   /**
+   * Builds the per-block highlight HTML list for a Markdown document, or null
+   * when the block-incremental path is unavailable and a full render is needed.
+   * @param {string} sourceText - Document raw text content.
+   * @returns {string[] | null} Per-block HTML strings, or null on failure.
+   */
+  function buildBlockHtmlList(sourceText) {
+    try {
+      if (blockHtmlCache.size > MAX_BLOCK_HTML_CACHE_ENTRIES) {
+        blockHtmlCache.clear();
+      }
+      return highlightBlocks(
+        splitMarkdownBlocks(sourceText),
+        Prism.languages.markdown,
+        "markdown",
+        blockHtmlCache,
+      ).htmlList;
+    } catch (blockError) {
+      console.error("Block-incremental highlighting failure:", blockError);
+      return null;
+    }
+  }
+
+  /**
+   * Reports whether another controller (search overlay) has rewritten the
+   * backdrop DOM since the last highlight render.
+   * @returns {boolean} Whether the highlighter currently owns the backdrop DOM.
+   */
+  function ownsBackdropDom() {
+    const dataset = syntaxBackdropElement.dataset;
+    return typeof dataset === "undefined" || dataset.highlightOwned !== "0";
+  }
+
+  /**
+   * Marks the backdrop DOM as owned by the highlighter.
+   * @returns {void}
+   */
+  function markBackdropDomOwned() {
+    const dataset = syntaxBackdropElement.dataset;
+    if (typeof dataset !== "undefined") {
+      dataset.highlightOwned = "1";
+    }
+  }
+
+  /**
+   * Creates a detached DOM node for one block of highlighted markup.
+   * @param {string} blockHtml - Highlighted HTML markup of a single block.
+   * @returns {Node | null} Detached node, or null when the markup is empty.
+   */
+  function createBackdropNode(blockHtml) {
+    if (!createBackdropNode.templateElement) {
+      createBackdropNode.templateElement = document.createElement("template");
+    }
+    createBackdropNode.templateElement.innerHTML = blockHtml;
+    return createBackdropNode.templateElement.content.firstChild;
+  }
+
+  /**
+   * Replaces the whole backdrop content with generated markup.
+   * @param {string} generatedHtml - Full highlighted markup.
+   * @returns {void}
+   */
+  function fullRenderBackdrop(generatedHtml) {
+    syntaxBackdropElement.innerHTML = generatedHtml;
+    markBackdropDomOwned();
+    synchronizeScroll();
+  }
+
+  /**
+   * Updates the backdrop DOM, patching only changed block children when safe.
+   * @param {string} generatedHtml - Full highlighted markup for a full rebuild.
+   * @param {string[] | null} blockHtmlList - Per-block markup for the patch path.
+   * @returns {void}
+   */
+  function updateBackdropDom(generatedHtml, blockHtmlList) {
+    const canPatchChildren =
+      blockHtmlList !== null &&
+      cachedBlockHtmlList !== null &&
+      cachedBlockHtmlList.length === blockHtmlList.length &&
+      syntaxBackdropElement.childNodes.length === blockHtmlList.length &&
+      typeof syntaxBackdropElement.replaceChild === "function" &&
+      ownsBackdropDom();
+
+    if (!canPatchChildren) {
+      fullRenderBackdrop(generatedHtml);
+      return;
+    }
+
+    const childNodes = syntaxBackdropElement.childNodes;
+    for (let index = 0; index < blockHtmlList.length; index += 1) {
+      if (cachedBlockHtmlList[index] === blockHtmlList[index]) {
+        continue;
+      }
+      const replacementNode = createBackdropNode(blockHtmlList[index]);
+      if (replacementNode === null) {
+        fullRenderBackdrop(generatedHtml);
+        return;
+      }
+      syntaxBackdropElement.replaceChild(replacementNode, childNodes[index]);
+    }
+    markBackdropDomOwned();
+    synchronizeScroll();
+  }
+
+  /**
    * Immediately executes DOM update with highlighted syntax markup.
+   * Markdown documents render block-incrementally; other languages render fully.
    * @returns {void}
    */
   function executeRender() {
@@ -77,12 +187,29 @@ export function createSyntaxHighlighter(textareaElement, syntaxBackdropElement) 
       return;
     }
 
-    const generatedHtml = renderSyntaxHtml(currentText, activeLanguage);
+    let generatedHtml = null;
+    let blockHtmlList = null;
+
+    if (activeLanguage === "markdown" && Prism.languages.markdown) {
+      blockHtmlList = buildBlockHtmlList(currentText);
+      if (blockHtmlList !== null) {
+        generatedHtml = blockHtmlList.join("");
+        if (currentText.endsWith("\n")) {
+          blockHtmlList[blockHtmlList.length - 1] += "<br>";
+          generatedHtml += "<br>";
+        }
+      }
+    }
+
+    if (generatedHtml === null) {
+      generatedHtml = renderSyntaxHtml(currentText, activeLanguage);
+    }
+
+    updateBackdropDom(generatedHtml, blockHtmlList);
+
     cachedSourceText = currentText;
     cachedRenderedHtml = generatedHtml;
-
-    syntaxBackdropElement.innerHTML = generatedHtml;
-    synchronizeScroll();
+    cachedBlockHtmlList = blockHtmlList;
   }
 
   /**
@@ -94,6 +221,7 @@ export function createSyntaxHighlighter(textareaElement, syntaxBackdropElement) 
     if (language && language !== activeLanguage) {
       activeLanguage = language;
       cachedSourceText = null;
+      cachedBlockHtmlList = null;
     }
 
     if (renderDebounceTimer !== null) {
@@ -123,6 +251,7 @@ export function createSyntaxHighlighter(textareaElement, syntaxBackdropElement) 
 
     activeLanguage = nextLanguage;
     cachedSourceText = null;
+    cachedBlockHtmlList = null;
     executeRender();
   }
 

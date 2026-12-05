@@ -494,9 +494,18 @@ html {
   width: 36px !important;
 }
 
+.workspace-panel > .panel-tab-bar,
+.workspace-panel > .panel-content-area {
+  transition:
+    opacity 0.2s ease,
+    visibility 0.2s ease;
+}
+
 .workspace-panel.panel-collapsed > .panel-tab-bar,
 .workspace-panel.panel-collapsed > .panel-content-area {
-  display: none !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .panel-tab-bar {

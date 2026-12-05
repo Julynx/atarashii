@@ -59,7 +59,11 @@ describe("Workspace Panel Collapse Handles", () => {
           try {
             const testResult = await win.webContents.executeJavaScript(\`
               (async () => {
+                let loadWaits = 0;
                 while (document.getElementById("screen-loading").classList.contains("active-screen")) {
+                  if (++loadWaits > 200) {
+                    throw new Error("loading screen did not clear within 10 seconds");
+                  }
                   await new Promise((resolve) => setTimeout(resolve, 50));
                 }
                 await new Promise((resolve) => setTimeout(resolve, 100));
@@ -75,6 +79,8 @@ describe("Workspace Panel Collapse Handles", () => {
                 const rightButton = document.getElementById("right-panel-collapse-button");
                 const leftArrowIcon = document.getElementById("left-panel-arrow-icon");
                 const rightArrowIcon = document.getElementById("right-panel-arrow-icon");
+                const leftCollapseButton = leftButton;
+                const rightCollapseButton = rightButton;
 
                 const leftStyle = window.getComputedStyle(leftButton);
                 const rightStyle = window.getComputedStyle(rightButton);
@@ -112,20 +118,29 @@ describe("Workspace Panel Collapse Handles", () => {
                 rightButton.click();
                 await new Promise((resolve) => setTimeout(resolve, 350));
 
-                const areBothPanelsCollapsed = leftPanel.classList.contains("panel-collapsed") && rightPanel.classList.contains("panel-collapsed");
-                const bothLeftPanelRect = leftPanel.getBoundingClientRect();
-                const bothRightPanelRect = rightPanel.getBoundingClientRect();
-                const bothLeftBtnRect = leftButton.getBoundingClientRect();
-                const bothRightBtnRect = rightButton.getBoundingClientRect();
+                const isRightPanelCollapsed = rightPanel.classList.contains("panel-collapsed");
+                const isLeftAutoExpandedOnSecondCollapse = !leftPanel.classList.contains("panel-collapsed");
+                const areBothPanelsNeverCollapsed = !(leftPanel.classList.contains("panel-collapsed") && rightPanel.classList.contains("panel-collapsed"));
+                const isRightIconPointingLeftOnCollapse = rightArrowIcon.src.endsWith("arrow-left.svg");
+                const isRightTitleExpandOnCollapse = rightButton.title === "Expand right panel";
+                const isRightAriaCollapsed = rightCollapseButton.getAttribute("aria-expanded") === "false";
+                const isLeftAriaExpanded = leftCollapseButton.getAttribute("aria-expanded") === "true";
+                const collapsedPanelCount = (leftPanel.classList.contains("panel-collapsed") ? 1 : 0) + (rightPanel.classList.contains("panel-collapsed") ? 1 : 0);
+                const exactlyOnePanelExpanded = collapsedPanelCount === 1;
 
-                const leftButtonInternalOffset = Math.round(bothLeftBtnRect.left - bothLeftPanelRect.left);
-                const rightButtonInternalOffset = Math.round(bothRightBtnRect.left - bothRightPanelRect.left);
-                const areBothButtonsCenteredIdentically = Math.abs(leftButtonInternalOffset - rightButtonInternalOffset) <= 1;
+                const collapsedRightRect = rightButton.getBoundingClientRect();
+                const activeLeftRectAfterAutoExpand = leftButton.getBoundingClientRect();
+                const isRightButtonAtScreenBorder = collapsedRightRect.right > window.innerWidth - 50;
+                const isNoOverlapAfterAutoExpand = activeLeftRectAfterAutoExpand.right < collapsedRightRect.left;
 
                 leftButton.click();
                 await new Promise((resolve) => setTimeout(resolve, 350));
 
-                rightButton.click();
+                const isLeftPanelCollapsedAgain = leftPanel.classList.contains("panel-collapsed");
+                const isRightAutoExpandedOnThirdToggle = !rightPanel.classList.contains("panel-collapsed");
+                const isLeftTitleExpandOnThirdToggle = leftButton.title === "Expand left panel";
+
+                leftButton.click();
                 await new Promise((resolve) => setTimeout(resolve, 350));
 
                 const isLeftPanelRestored = !leftPanel.classList.contains("panel-collapsed");
@@ -149,10 +164,19 @@ describe("Workspace Panel Collapse Handles", () => {
                   isLeftTitleExpandOnCollapse,
                   isLeftButtonAtScreenBorder,
                   isNoOverlapOnLeftCollapse,
-                  areBothPanelsCollapsed,
-                  leftButtonInternalOffset,
-                  rightButtonInternalOffset,
-                  areBothButtonsCenteredIdentically,
+                  isRightPanelCollapsed,
+                  isLeftAutoExpandedOnSecondCollapse,
+                  areBothPanelsNeverCollapsed,
+                  isRightIconPointingLeftOnCollapse,
+                  isRightTitleExpandOnCollapse,
+                  isRightAriaCollapsed,
+                  isLeftAriaExpanded,
+                  exactlyOnePanelExpanded,
+                  isRightButtonAtScreenBorder,
+                  isNoOverlapAfterAutoExpand,
+                  isLeftPanelCollapsedAgain,
+                  isRightAutoExpandedOnThirdToggle,
+                  isLeftTitleExpandOnThirdToggle,
                   isLeftPanelRestored,
                   isRightPanelRestored,
                   isLeftIconRestoredToLeft,
@@ -179,8 +203,19 @@ describe("Workspace Panel Collapse Handles", () => {
               testResult.isLeftTitleExpandOnCollapse &&
               testResult.isLeftButtonAtScreenBorder &&
               testResult.isNoOverlapOnLeftCollapse &&
-              testResult.areBothPanelsCollapsed &&
-              testResult.areBothButtonsCenteredIdentically &&
+              testResult.isRightPanelCollapsed &&
+              testResult.isLeftAutoExpandedOnSecondCollapse &&
+              testResult.areBothPanelsNeverCollapsed &&
+              testResult.isRightIconPointingLeftOnCollapse &&
+              testResult.isRightTitleExpandOnCollapse &&
+              testResult.isRightAriaCollapsed &&
+              testResult.isLeftAriaExpanded &&
+              testResult.exactlyOnePanelExpanded &&
+              testResult.isRightButtonAtScreenBorder &&
+              testResult.isNoOverlapAfterAutoExpand &&
+              testResult.isLeftPanelCollapsedAgain &&
+              testResult.isRightAutoExpandedOnThirdToggle &&
+              testResult.isLeftTitleExpandOnThirdToggle &&
               testResult.isLeftPanelRestored &&
               testResult.isRightPanelRestored &&
               testResult.isLeftIconRestoredToLeft &&
@@ -235,8 +270,19 @@ describe("Workspace Panel Collapse Handles", () => {
             assert.equal(parsedResult.isLeftPanelCollapsed, true, "Left panel must collapse upon click");
             assert.equal(parsedResult.isLeftButtonAtScreenBorder, true, "Left arrow must live on screen border when collapsed");
             assert.equal(parsedResult.isNoOverlapOnLeftCollapse, true, "Horizontal clearance must exceed 10px when left panel is collapsed");
-            assert.equal(parsedResult.areBothPanelsCollapsed, true, "Both panels must support simultaneous collapse");
-            assert.equal(parsedResult.areBothButtonsCenteredIdentically, true, "Both buttons must share identical horizontal centering when collapsed");
+            assert.equal(parsedResult.isRightPanelCollapsed, true, "Right panel must collapse upon click");
+            assert.equal(parsedResult.isLeftAutoExpandedOnSecondCollapse, true, "Left panel must auto-expand when the right panel is collapsed last");
+            assert.equal(parsedResult.areBothPanelsNeverCollapsed, true, "Both panels must never be collapsed at once");
+            assert.equal(parsedResult.isRightIconPointingLeftOnCollapse, true, "Right arrow must point left on collapse");
+            assert.equal(parsedResult.isRightTitleExpandOnCollapse, true, "Right title must offer expand on collapse");
+            assert.equal(parsedResult.isRightAriaCollapsed, true, "Right aria-expanded must be false on collapse");
+            assert.equal(parsedResult.isLeftAriaExpanded, true, "Left aria-expanded must be true after auto-expand");
+            assert.equal(parsedResult.exactlyOnePanelExpanded, true, "Exactly one panel must remain expanded");
+            assert.equal(parsedResult.isRightButtonAtScreenBorder, true, "Right button must live on screen border when collapsed");
+            assert.equal(parsedResult.isNoOverlapAfterAutoExpand, true, "Left button must not overlap the collapsed right handle");
+            assert.equal(parsedResult.isLeftPanelCollapsedAgain, true, "Left panel must collapse again on third toggle");
+            assert.equal(parsedResult.isRightAutoExpandedOnThirdToggle, true, "Right panel must auto-expand when the left panel is collapsed last");
+            assert.equal(parsedResult.isLeftTitleExpandOnThirdToggle, true, "Left title must offer expand on third toggle");
             assert.equal(parsedResult.isLeftPanelRestored, true, "Left panel must restore upon clicking border arrow");
             assert.equal(parsedResult.isRightPanelRestored, true, "Right panel must restore upon clicking border arrow");
             resolve();
